@@ -1,0 +1,191 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.12">
+  <POU Name="PRG_FieldInit" Id="{adee9e07-787f-521f-a13b-de0bcc96dbd5}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+    PRG_FieldInit - first-scan load and persisted tuning of the PCM pressure limits.
+
+    PURPOSE
+        Restores the pressure setpoint window (iLoLimit / iHiLimit) of the two
+        proportional-air regulators (stPropAir1 / stPropAir2) on each of the
+        four pressure control modules PCMA..PCMD from the persistent store, and
+        keeps that store up to date when a limit is tuned.
+
+    USAGE
+        Called unconditionally as the first program in MAIN, before PCMA..PCMD
+        execute in the same cycle. On the first scan after a start the program
+        seeds the store with the factory defaults below when it holds no record
+        yet, then copies the store into the PCM structures. Every scan after
+        that it compares the live limits with the last written values and
+        writes a tuned limit back through a throttle.
+
+    OBJECTIVES
+        - ST_Proportionair.iLoLimit / iHiLimit carry no initial value, so both
+          are 0 on the first scan and FB_ProportionairRegulator would clamp
+          every requested pressure setpoint to zero. The load replaces that zero
+          window before the regulators run, so pressure regulation works from a
+          cold start instead of waiting for the IOC to write the limits.
+        - A limit tuned through the HighLimit / LowLimit PVs survives a PLC
+          restart: it is held in a persistent structure and restored on the
+          first scan, instead of being lost, which matters because a limit here
+          is an operating window and not a convenience default.
+        - The constant assignments in the first block are factory defaults only.
+          They are used when the store holds no record yet, never over a limit
+          that has been tuned through the HighLimit / LowLimit PVs.
+        - A tuned limit reaches the store only when it differs from the last
+          written value and only after tWriteback, so a burst of limit changes
+          does not rewrite the store continuously.
+        - Seeds the limits before the PCM blocks execute, so no regulator works
+          with the zero window even for one cycle.
+
+    HISTORY
+        2026-12-01 / Scirix Agent
+            Program created for this project, which had no field-init POU at
+            all: MAIN ran PCMA..PCMD straight from the zero window, so every
+            setpoint read back as 0 until the IOC restored the limits from its
+            save file (audit finding #866). Same shape as the PRG_FieldInit of
+            the machine variants under plc-scirix/twincat/machines, so the four
+            copies stay comparable.
+
+    NOTE
+        The factory-default block below carries this project's limits, and the
+        values it assigns are the named constants in GVL_SDS_Const
+        (K_PROP_AIR_LO_LIMIT / K_PROP_AIR_HI_LIMIT). That declaration, not this
+        program, is the authority for them; the block reaches the store only
+        while it holds no record yet. A machine variant that needs another
+        window for one station declares its own constant and assigns it here.
+
+        The safety-relevant proportional-air enables (xEnable) are deliberately
+        not touched here: this project's IOC autosaves VAL on the ten Enable
+        records (iocBoot/ioc-sample-delivery/sample-delivery.db), so a restarted
+        IOC would write a saved TRUE straight back. Clearing the enables belongs
+        in the same change as removing VAL from those records, as the machine
+        variants did; doing only the PLC half would leave a start-up that looks
+        safe in the code and is not in the field.
+)
+PROGRAM PRG_FieldInit
+VAR
+    (* Factory defaults of this project, written to the store only while it is empty. *)
+    stFactoryLimits : ST_PCMFieldLimits;
+    (* TRUE once the store has been loaded or seeded on this scan. *)
+    xLoaded : BOOL;
+    (* A live limit differs from the last written value: a write-back is due. *)
+    xWritebackPending : BOOL;
+    (* Throttle interval between two write-backs to the persistent store. *)
+    tWriteback : TIME := T#10S;
+    (* Write-back throttle. *)
+    tonWriteback : TON;
+END_VAR
+VAR PERSISTENT
+    (* Persisted pressure limits. All zero and xStoreValid FALSE until the
+       first scan seeds the factory defaults, which tells a never-written store
+       apart from one that holds a tuned record. *)
+    stSavedLimits : ST_PCMFieldLimits;
+    (* TRUE once stSavedLimits holds a record, factory or tuned. *)
+    xStoreValid : BOOL;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[(* ---------------------------------------------------------------------------
+   Factory defaults of this project. These named constants reach the store only
+   while it holds no record, so a limit tuned through the PVs is never replaced
+   by them on a restart.
+   --------------------------------------------------------------------------- *)
+stFactoryLimits.iLoLimitPCMAPropAir1 := K_PROP_AIR_LO_LIMIT;
+stFactoryLimits.iHiLimitPCMAPropAir1 := K_PROP_AIR_HI_LIMIT;
+stFactoryLimits.iLoLimitPCMAPropAir2 := K_PROP_AIR_LO_LIMIT;
+stFactoryLimits.iHiLimitPCMAPropAir2 := K_PROP_AIR_HI_LIMIT;
+stFactoryLimits.iLoLimitPCMBPropAir1 := K_PROP_AIR_LO_LIMIT;
+stFactoryLimits.iHiLimitPCMBPropAir1 := K_PROP_AIR_HI_LIMIT;
+stFactoryLimits.iLoLimitPCMBPropAir2 := K_PROP_AIR_LO_LIMIT;
+stFactoryLimits.iHiLimitPCMBPropAir2 := K_PROP_AIR_HI_LIMIT;
+stFactoryLimits.iLoLimitPCMCPropAir1 := K_PROP_AIR_LO_LIMIT;
+stFactoryLimits.iHiLimitPCMCPropAir1 := K_PROP_AIR_HI_LIMIT;
+stFactoryLimits.iLoLimitPCMCPropAir2 := K_PROP_AIR_LO_LIMIT;
+stFactoryLimits.iHiLimitPCMCPropAir2 := K_PROP_AIR_HI_LIMIT;
+stFactoryLimits.iLoLimitPCMDPropAir1 := K_PROP_AIR_LO_LIMIT;
+stFactoryLimits.iHiLimitPCMDPropAir1 := K_PROP_AIR_HI_LIMIT;
+stFactoryLimits.iLoLimitPCMDPropAir2 := K_PROP_AIR_LO_LIMIT;
+stFactoryLimits.iHiLimitPCMDPropAir2 := K_PROP_AIR_HI_LIMIT;
+
+(* ---------------------------------------------------------------------------
+   First scan: seed a store that has no record yet with the factory defaults,
+   then copy the store into the PCM structures. This runs before PCMA..PCMD
+   execute, so no regulator works with the zero window of a fresh start, not
+   even for one scan.
+   --------------------------------------------------------------------------- *)
+IF NOT xLoaded THEN
+    IF NOT xStoreValid THEN
+        stSavedLimits := stFactoryLimits;
+        xStoreValid := TRUE;
+    END_IF
+    PCMA.stPropAir1.iLoLimit := stSavedLimits.iLoLimitPCMAPropAir1;
+    PCMA.stPropAir1.iHiLimit := stSavedLimits.iHiLimitPCMAPropAir1;
+    PCMA.stPropAir2.iLoLimit := stSavedLimits.iLoLimitPCMAPropAir2;
+    PCMA.stPropAir2.iHiLimit := stSavedLimits.iHiLimitPCMAPropAir2;
+    PCMB.stPropAir1.iLoLimit := stSavedLimits.iLoLimitPCMBPropAir1;
+    PCMB.stPropAir1.iHiLimit := stSavedLimits.iHiLimitPCMBPropAir1;
+    PCMB.stPropAir2.iLoLimit := stSavedLimits.iLoLimitPCMBPropAir2;
+    PCMB.stPropAir2.iHiLimit := stSavedLimits.iHiLimitPCMBPropAir2;
+    PCMC.stPropAir1.iLoLimit := stSavedLimits.iLoLimitPCMCPropAir1;
+    PCMC.stPropAir1.iHiLimit := stSavedLimits.iHiLimitPCMCPropAir1;
+    PCMC.stPropAir2.iLoLimit := stSavedLimits.iLoLimitPCMCPropAir2;
+    PCMC.stPropAir2.iHiLimit := stSavedLimits.iHiLimitPCMCPropAir2;
+    PCMD.stPropAir1.iLoLimit := stSavedLimits.iLoLimitPCMDPropAir1;
+    PCMD.stPropAir1.iHiLimit := stSavedLimits.iHiLimitPCMDPropAir1;
+    PCMD.stPropAir2.iLoLimit := stSavedLimits.iLoLimitPCMDPropAir2;
+    PCMD.stPropAir2.iHiLimit := stSavedLimits.iHiLimitPCMDPropAir2;
+    xLoaded := TRUE;
+END_IF
+
+(* ---------------------------------------------------------------------------
+   Change detection: a live limit that differs from the last written value has
+   been tuned, and is due for a write-back.
+   --------------------------------------------------------------------------- *)
+IF    (PCMA.stPropAir1.iLoLimit <> stSavedLimits.iLoLimitPCMAPropAir1)
+   OR (PCMA.stPropAir1.iHiLimit <> stSavedLimits.iHiLimitPCMAPropAir1)
+   OR (PCMA.stPropAir2.iLoLimit <> stSavedLimits.iLoLimitPCMAPropAir2)
+   OR (PCMA.stPropAir2.iHiLimit <> stSavedLimits.iHiLimitPCMAPropAir2)
+   OR (PCMB.stPropAir1.iLoLimit <> stSavedLimits.iLoLimitPCMBPropAir1)
+   OR (PCMB.stPropAir1.iHiLimit <> stSavedLimits.iHiLimitPCMBPropAir1)
+   OR (PCMB.stPropAir2.iLoLimit <> stSavedLimits.iLoLimitPCMBPropAir2)
+   OR (PCMB.stPropAir2.iHiLimit <> stSavedLimits.iHiLimitPCMBPropAir2)
+   OR (PCMC.stPropAir1.iLoLimit <> stSavedLimits.iLoLimitPCMCPropAir1)
+   OR (PCMC.stPropAir1.iHiLimit <> stSavedLimits.iHiLimitPCMCPropAir1)
+   OR (PCMC.stPropAir2.iLoLimit <> stSavedLimits.iLoLimitPCMCPropAir2)
+   OR (PCMC.stPropAir2.iHiLimit <> stSavedLimits.iHiLimitPCMCPropAir2)
+   OR (PCMD.stPropAir1.iLoLimit <> stSavedLimits.iLoLimitPCMDPropAir1)
+   OR (PCMD.stPropAir1.iHiLimit <> stSavedLimits.iHiLimitPCMDPropAir1)
+   OR (PCMD.stPropAir2.iLoLimit <> stSavedLimits.iLoLimitPCMDPropAir2)
+   OR (PCMD.stPropAir2.iHiLimit <> stSavedLimits.iHiLimitPCMDPropAir2)
+   THEN
+    xWritebackPending := TRUE;
+END_IF
+
+(* ---------------------------------------------------------------------------
+   Throttled write-back: once tWriteback has elapsed with a change outstanding,
+   adopt the live limits as the store contents and drop the request.
+   --------------------------------------------------------------------------- *)
+tonWriteback(IN := xWritebackPending, PT := tWriteback);
+IF tonWriteback.Q THEN
+    stSavedLimits.iLoLimitPCMAPropAir1 := PCMA.stPropAir1.iLoLimit;
+    stSavedLimits.iHiLimitPCMAPropAir1 := PCMA.stPropAir1.iHiLimit;
+    stSavedLimits.iLoLimitPCMAPropAir2 := PCMA.stPropAir2.iLoLimit;
+    stSavedLimits.iHiLimitPCMAPropAir2 := PCMA.stPropAir2.iHiLimit;
+    stSavedLimits.iLoLimitPCMBPropAir1 := PCMB.stPropAir1.iLoLimit;
+    stSavedLimits.iHiLimitPCMBPropAir1 := PCMB.stPropAir1.iHiLimit;
+    stSavedLimits.iLoLimitPCMBPropAir2 := PCMB.stPropAir2.iLoLimit;
+    stSavedLimits.iHiLimitPCMBPropAir2 := PCMB.stPropAir2.iHiLimit;
+    stSavedLimits.iLoLimitPCMCPropAir1 := PCMC.stPropAir1.iLoLimit;
+    stSavedLimits.iHiLimitPCMCPropAir1 := PCMC.stPropAir1.iHiLimit;
+    stSavedLimits.iLoLimitPCMCPropAir2 := PCMC.stPropAir2.iLoLimit;
+    stSavedLimits.iHiLimitPCMCPropAir2 := PCMC.stPropAir2.iHiLimit;
+    stSavedLimits.iLoLimitPCMDPropAir1 := PCMD.stPropAir1.iLoLimit;
+    stSavedLimits.iHiLimitPCMDPropAir1 := PCMD.stPropAir1.iHiLimit;
+    stSavedLimits.iLoLimitPCMDPropAir2 := PCMD.stPropAir2.iLoLimit;
+    stSavedLimits.iHiLimitPCMDPropAir2 := PCMD.stPropAir2.iHiLimit;
+    xWritebackPending := FALSE;
+END_IF
+]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

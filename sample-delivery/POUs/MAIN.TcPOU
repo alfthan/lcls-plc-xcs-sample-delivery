@@ -1,13 +1,81 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.12">
   <POU Name="MAIN" Id="{92caf389-36e1-4cad-84b9-376141bd147e}" SpecialFunc="None">
-    <Declaration><![CDATA[PROGRAM MAIN
+    <Declaration><![CDATA[(*
+    MAIN - cyclic schedule of the XCS sample-delivery PLC project.
+
+    PURPOSE
+        Entry point of this program. PlcTask calls MAIN every 10 ms and this
+        body is the whole cyclic schedule: it runs the body of each device
+        function-block instance declared in GVL_SDS once per scan, in the fixed
+        order listed under OBJECTIVES, then clears the library first-pass flag.
+        The program keeps no state of its own - the VAR block is empty -
+        because the device instances, their EtherCAT links and their EPICS
+        pragmas live in GVL_SDS and the device logic lives in the
+        lcls-twincat-sample-delivery library.
+
+    USAGE
+        Called by PlcTask only (PlcTask.TcTTO: CycleTime 10000 us, Priority 20,
+        PouCall = MAIN). Nothing else may call it: a second call would scan
+        every device block twice per cycle. The names in the body are GVL_SDS
+        function-block instances, not programs - 'M3SelectorA();' invokes the
+        body of GVL_SDS.M3SelectorA (FB_SelectorM3) - so adding a device means
+        declaring its instance in GVL_SDS and adding one line here, in the
+        position the physical station occupies.
+
+    OBJECTIVES
+        - Exactly one call per device block per scan, so each state machine,
+          timer and I/O refresh advances once per task tick.
+        - Execution order, top to bottom:
+            1. PRG_FieldInit - first-scan seeding of the PCM pressure limits.
+               Must stay first: it writes the iLoLimit / iHiLimit window that
+               PCMA..PCMD clamp against, so those modules must not run before
+               it on the first scan. ST_Proportionair gives both limits no
+               initial value, so without this call every setpoint is clamped
+               to 0 and pressure regulation is dead.
+            2. M3SelectorA..D (FB_SelectorM3) - the four sample selectors, each
+               with its two serial links and four shakers.
+            3. PCMA..D (FB_PressureControlModule) - two proportional-air
+               regulators, the analog inputs and two serial ports per module.
+            4. GasMan (FB_GasManifold) - the seven gas-manifold valves.
+            5. BronkhorstA..D (FB_BronkhorstMFM) - the four mass-flow meters.
+            6. SolenoidPairA (FB_SolenoidPair) - the A/B solenoid valve pair.
+            7. PRG_RCC - the two RCC valve-cycle state machines (SIM, HPLC).
+        - First-pass handling: GVL_SAMPLE.g_xFirstPass starts TRUE and MAIN
+          clears it only after every program in the list has run, so
+          first-scan code sees one complete scan and no device block ever
+          observes a half-initialised cycle.
+        - The complete schedule is visible in one place, so a reviewer sees
+          every block that runs and in what order, instead of inferring the
+          order from the project tree.
+
+    HISTORY
+        2025-07-14 / Josue Zamudio
+            Program came in with the initial commit of this project.
+        2026-12-01 / Scirix Agent
+            Added the PRG_FieldInit() call and this header: the project had no
+            field-init program, so PCMA..PCMD ran against a zero pressure window
+            from every cold start until the IOC wrote the limits from its save
+            file (audit finding #866). Behaviour change: the limits are now
+            seeded in the PLC on the first scan, from GVL_SDS_Const, and a PLC
+            restart restores the persisted window instead of the zero window.
+
+    NOTE
+        The machine variants under plc-scirix/twincat/machines are copies of
+        this project with a per-line PRG_FieldInit (sds-m102 caps PCMB
+        regulator A at 600, sds-m103 starts PCMD regulator B at 50). This copy
+        carries the line defaults only, so a variant's limits stay in that
+        variant's own GVL_SDS_Const and PRG_FieldInit.
+*)PROGRAM MAIN
 VAR
 
 END_VAR
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[M3SelectorA();
+      <ST><![CDATA[(* Field/limit init before the PCM blocks - see the POU header. *)
+PRG_FieldInit();
+
+M3SelectorA();
 M3SelectorB();
 M3SelectorC();
 M3SelectorD();

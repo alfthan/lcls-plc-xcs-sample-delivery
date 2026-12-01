@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.12">
+  <GVL Name="GVL_SDS_Const" Id="{b351b80c-f5b2-475d-90ba-80bfa5076171}">
+    <Declaration><![CDATA[(*
+    GVL_SDS_Const - named constants for the sample delivery pressure limits.
+
+    PURPOSE
+        Declares the hardware-dependent values PRG_FieldInit seeds into every
+        proportional-air regulator interface struct (ST_Proportionair.iLoLimit
+        and .iHiLimit on PCMA..PCMD, stPropAir1 / stPropAir2). Each limit is
+        named once here instead of being written as a literal at each of the
+        sixteen assignments, so changing a limit is one edit in one
+        declaration and cannot drift between stations of the same machine.
+
+    SCALE
+        ST_Proportionair limits, setpoint and pressure are in Proportionair
+        counts: 0..1000 counts = 0..10 bar, the 0-10 V span that FB_PCM_AIO
+        drives and reads, so one count is 10 mbar.
+
+    SCOPE
+        These are this project's factory defaults, and every one of the eight
+        channels of the line starts on the same 0..10 bar window. A machine
+        variant that needs another window for one station declares its own
+        constant here (sds-m102 caps PCMB regulator A at 600, sds-m103 starts
+        PCMD regulator B at 50) and names it in its own PRG_FieldInit. Do not
+        put a per-line value in this copy.
+
+    HISTORY
+        2026-12-01 / Scirix Agent
+            Created together with PRG_FieldInit, which this project was missing:
+            ST_Proportionair gives iLoLimit / iHiLimit no initial value, so
+            FB_PCM_AIO clamped every pressure setpoint to zero and the PCM
+            regulators could not be commanded from a cold start (audit finding
+            #866, convention conv_a8288970c008).
+*)
+VAR_GLOBAL CONSTANT
+    (* Operating window seeded on first scan for every station that uses the
+       line default. *)
+    K_PROP_AIR_LO_LIMIT : INT := 0;     (* 0 counts = 0 bar *)
+    K_PROP_AIR_HI_LIMIT : INT := 1000;  (* 1000 counts = 10 bar = full scale *)
+END_VAR
+]]></Declaration>
+  </GVL>
+</TcPlcObject>

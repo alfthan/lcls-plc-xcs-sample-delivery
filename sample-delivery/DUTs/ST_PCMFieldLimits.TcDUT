@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.12">
+  <DUT Name="ST_PCMFieldLimits" Id="{5d0f0d0e-6a2c-4a4e-9a11-2c1b0c9f1a01}">
+    <Declaration><![CDATA[(*
+    ST_PCMFieldLimits - persistent store for the PCM pressure setpoint windows.
+
+    PURPOSE
+        Holds the pressure limits of the two proportional-air regulators
+        (stPropAir1 / stPropAir2) on each of the four pressure control modules
+        PCMA..PCMD, so PRG_FieldInit can copy them from the persistent store on
+        the first PLC scan instead of writing compiled literals into the live
+        structures on every start.
+
+    USAGE
+        Declared once as a PERSISTENT variable in PRG_FieldInit, which loads it
+        into the live FB_PressureControlModule structures on the first scan and
+        writes a tuned limit back after a throttle interval. The members mirror
+        ST_Proportionair.iLoLimit / iHiLimit, the window
+        FB_ProportionairRegulator clamps the requested setpoint to.
+
+    OBJECTIVES
+        - Keep the per-station limits in one named structure, so a persisted
+          value is reviewable next to the factory defaults in PRG_FieldInit.
+        - Survive a PLC restart, so a limit tuned through the HighLimit /
+          LowLimit PVs is not replaced by the factory defaults on every start.
+
+    HISTORY
+        2026-12-01 / Scirix Agent
+            Structure created with PRG_FieldInit, which this project was missing
+            (audit finding #866, convention conv_0955e202f5e6). Same layout as
+            the machine variants under plc-scirix/twincat/machines, so a limit
+            tuned on a line and a limit tuned here are stored the same way.
+
+    NOTE
+        Every member carries its own comment stating its meaning, its live
+        target and its units: the scale is 0..1000 = 0..10 bar (1 count =
+        0.01 bar), the scaling of ST_Proportionair, and each name states the
+        structure member it is copied to, for example iHiLimitPCMBPropAir1 ->
+        PCMB.stPropAir1.iHiLimit. Do not reorder or rename members of a store
+        that is already deployed, the persisted values are keyed by position.
+*)
+TYPE ST_PCMFieldLimits :
+STRUCT
+    (* Pressure control module A, regulator 1 (PCMA.stPropAir1): low limit, the
+       smallest pressure setpoint FB_ProportionairRegulator accepts.
+       INT, 0..1000 = 0..10 bar; 1 count = 0.01 bar. *)
+    iLoLimitPCMAPropAir1 : INT;
+    (* Pressure control module A, regulator 1 (PCMA.stPropAir1): high limit, the
+       largest pressure setpoint FB_ProportionairRegulator accepts.
+       INT, 0..1000 = 0..10 bar; 1 count = 0.01 bar. *)
+    iHiLimitPCMAPropAir1 : INT;
+    (* Pressure control module A, regulator 2 (PCMA.stPropAir2): low limit, the
+       smallest pressure setpoint FB_ProportionairRegulator accepts.
+       INT, 0..1000 = 0..10 bar; 1 count = 0.01 bar. *)
+    iLoLimitPCMAPropAir2 : INT;
+    (* Pressure control module A, regulator 2 (PCMA.stPropAir2): high limit, the
+       largest pressure setpoint FB_ProportionairRegulator accepts.
+       INT, 0..1000 = 0..10 bar; 1 count = 0.01 bar. *)
+    iHiLimitPCMAPropAir2 : INT;
+    (* Pressure control module B, regulator 1 (PCMB.stPropAir1): low limit, the
+       smallest pressure setpoint FB_ProportionairRegulator accepts.
+       INT, 0..1000 = 0..10 bar; 1 count = 0.01 bar. *)
+    iLoLimitPCMBPropAir1 : INT;
+    (* Pressure control module B, regulator 1 (PCMB.stPropAir1): high limit, the
+       largest pressure setpoint FB_ProportionairRegulator accepts.
+       INT, 0..1000 = 0..10 bar; 1 count = 0.01 bar. *)
+    iHiLimitPCMBPropAir1 : INT;
+    (* Pressure control module B, regulator 2 (PCMB.stPropAir2): low limit, the
+       smallest pressure setpoint FB_ProportionairRegulator accepts.
+       INT, 0..1000 = 0..10 bar; 1 count = 0.01 bar. *)
+    iLoLimitPCMBPropAir2 : INT;
+    (* Pressure control module B, regulator 2 (PCMB.stPropAir2): high limit, the
+       largest pressure setpoint FB_ProportionairRegulator accepts.
+       INT, 0..1000 = 0..10 bar; 1 count = 0.01 bar. *)
+    iHiLimitPCMBPropAir2 : INT;
+    (* Pressure control module C, regulator 1 (PCMC.stPropAir1): low limit, the
+       smallest pressure setpoint FB_ProportionairRegulator accepts.
+       INT, 0..1000 = 0..10 bar; 1 count = 0.01 bar. *)
+    iLoLimitPCMCPropAir1 : INT;
+    (* Pressure control module C, regulator 1 (PCMC.stPropAir1): high limit, the
+       largest pressure setpoint FB_ProportionairRegulator accepts.
+       INT, 0..1000 = 0..10 bar; 1 count = 0.01 bar. *)
+    iHiLimitPCMCPropAir1 : INT;
+    (* Pressure control module C, regulator 2 (PCMC.stPropAir2): low limit, the
+       smallest pressure setpoint FB_ProportionairRegulator accepts.
+       INT, 0..1000 = 0..10 bar; 1 count = 0.01 bar. *)
+    iLoLimitPCMCPropAir2 : INT;
+    (* Pressure control module C, regulator 2 (PCMC.stPropAir2): high limit, the
+       largest pressure setpoint FB_ProportionairRegulator accepts.
+       INT, 0..1000 = 0..10 bar; 1 count = 0.01 bar. *)
+    iHiLimitPCMCPropAir2 : INT;
+    (* Pressure control module D, regulator 1 (PCMD.stPropAir1): low limit, the
+       smallest pressure setpoint FB_ProportionairRegulator accepts.
+       INT, 0..1000 = 0..10 bar; 1 count = 0.01 bar. *)
+    iLoLimitPCMDPropAir1 : INT;
+    (* Pressure control module D, regulator 1 (PCMD.stPropAir1): high limit, the
+       largest pressure setpoint FB_ProportionairRegulator accepts.
+       INT, 0..1000 = 0..10 bar; 1 count = 0.01 bar. *)
+    iHiLimitPCMDPropAir1 : INT;
+    (* Pressure control module D, regulator 2 (PCMD.stPropAir2): low limit, the
+       smallest pressure setpoint FB_ProportionairRegulator accepts.
+       INT, 0..1000 = 0..10 bar; 1 count = 0.01 bar. *)
+    iLoLimitPCMDPropAir2 : INT;
+    (* Pressure control module D, regulator 2 (PCMD.stPropAir2): high limit, the
+       largest pressure setpoint FB_ProportionairRegulator accepts.
+       INT, 0..1000 = 0..10 bar; 1 count = 0.01 bar. *)
+    iHiLimitPCMDPropAir2 : INT;
+END_STRUCT
+END_TYPE
+]]></Declaration>
+  </DUT>
+</TcPlcObject>
